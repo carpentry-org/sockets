@@ -15,6 +15,10 @@
   (register occupy-low (Fn [] Bool) "FdTest_occupy_MINUS_low_")
   (register release (Fn [] ()) "FdTest_release_"))
 
+(defmodule ErrnoTest
+  (register timed-out Int "ETIMEDOUT")
+  (register in-progress Int "EINPROGRESS"))
+
 (defn bind-falls-back-to-next-candidate? []
   (if (< (AddrTest.stream-families) 2)
     (do
@@ -67,6 +71,28 @@
             "  skipped: could not hold every descriptor below FD_SETSIZE")
           (TcpListener.close listener)
           true))))
+
+(defn connect-timeout-says-timed-out? []
+  (match (TcpListener.bind "127.0.0.1" 0)
+    (Result.Error _) false
+    (Result.Success listener)
+      (let-do [port (TcpListener.local-port &listener)
+               streams []
+               err @""]
+        ; nothing is accepted, so the queue fills and a later SYN is dropped
+        (while-do (and (empty? &err) (< (Array.length &streams) 256))
+          (match (TcpStream.connect-timeout "127.0.0.1" port 1)
+            (Result.Success s) (Array.push-back! &streams s)
+            (Result.Error e) (set! err e)))
+        (foreach [s &streams] (TcpStream.close! s))
+        (TcpListener.close listener)
+        (cond
+          (= &err &(System.strerror ErrnoTest.timed-out)) true
+          (= &err &(System.strerror ErrnoTest.in-progress)) false
+          (do
+            (IO.println
+              "  skipped: no connect timed out against a full accept queue")
+            true)))))
 
 (defn tcp-roundtrip []
   (match (TcpListener.bind "127.0.0.1" 0)
@@ -240,4 +266,8 @@ line two
 
   (assert-true test
     (connect-timeout-past-fd-setsize?)
-    "connect-timeout connects when the new socket's fd is past FD_SETSIZE"))
+    "connect-timeout connects when the new socket's fd is past FD_SETSIZE")
+
+  (assert-true test
+    (connect-timeout-says-timed-out?)
+    "a connect-timeout that runs out reports a timeout"))

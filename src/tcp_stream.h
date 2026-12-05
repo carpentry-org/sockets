@@ -309,7 +309,7 @@ TcpStream TcpStream_connect_MINUS_timeout_(String* host, int port, int timeout_s
     if (timeout_sec < 0) { close(fd); errno = EINVAL; continue; }
     struct pollfd pfd = { .fd = fd, .events = POLLOUT };
     ret = poll(&pfd, 1, timeout_sec > INT_MAX / 1000 ? INT_MAX : timeout_sec * 1000);
-    if (ret <= 0) { close(fd); continue; } /* timeout or error */
+    if (ret <= 0) { close(fd); if (ret == 0) errno = ETIMEDOUT; continue; } /* timeout or error */
 
     /* Check for connection error */
     int err = 0;
