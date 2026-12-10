@@ -12,7 +12,7 @@ static int unix_stream_read_adapter(void* inner, char* buf, int len) {
 }
 
 static int unix_stream_write_adapter(void* inner, const char* buf, int len) {
-  return (int)send_all(((UnixStream*)inner)->fd, buf, len);
+  return (int)send_once(((UnixStream*)inner)->fd, buf, len);
 }
 
 static void unix_stream_close_adapter(void* inner) {

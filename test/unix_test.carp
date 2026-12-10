@@ -135,6 +135,60 @@
                     (UnixListener.close listener)
                     ok)))))))
 
+; a Lehmer sequence, so a re-sent prefix never lines up with what it repeats
+(defn noise-bytes [n]
+  (let-do [x 1l
+           out (the (Array Byte) [])]
+    (for [_ 0 n]
+      (do
+        (set! x (Long.mod (Long.* x 48271l) 2147483647l))
+        (Array.push-back! &out (Byte.from-int (Long.to-int x)))))
+    out))
+
+(defn read-available [conn got]
+  (let-do [more true]
+    (while-do more
+      (match (UnixStream.read-append-nb conn got)
+        (Result.Success n) (set! more (> n 0))
+        (Result.Error _) (set! more false)))))
+
+(defn unix-buffered-flush-resumes? []
+  (let [path @"/tmp/carp_test_unix_flush.sock"]
+    (match (UnixListener.bind &path)
+      (Result.Error _) false
+      (Result.Success listener)
+        (match (UnixStream.connect &path)
+          (Result.Error _) (do (UnixListener.close listener) false)
+          (Result.Success client)
+            (match (UnixListener.accept &listener)
+              (Result.Error _)
+                (do
+                  (UnixStream.close client)
+                  (UnixListener.close listener)
+                  false)
+              (Result.Success conn)
+                (let-do [sent (noise-bytes 1000000)
+                         got (the (Array Byte) [])
+                         done false
+                         rounds 0]
+                  (UnixStream.set-nonblocking &client)
+                  (UnixStream.set-nonblocking &conn)
+                  (let-do [br (UnixStream.buffered client)]
+                    (ignore (BufReader.write-bytes &br &sent))
+                    (while-do (and (< rounds 5000)
+                                   (< (Array.length &got) (Array.length &sent)))
+                      (let-do [before (Array.length &got)]
+                        (unless done
+                          (set! done (Result.success? &(BufReader.flush &br))))
+                        (read-available &conn &got)
+                        (when (= before (Array.length &got))
+                          (System.sleep-micros 1000))
+                        (set! rounds (Int.inc rounds))))
+                    (BufReader.delete br))
+                  (UnixStream.close conn)
+                  (UnixListener.close listener)
+                  (and done (= &got &sent))))))))
+
 (deftest test
   (assert-true test
     (match (UnixListener.bind "/tmp/carp_test_unix2.sock")
@@ -158,4 +212,8 @@
     (unix-send-len-test)
     "send-len sends only the specified number of bytes")
 
-  (assert-true test (unix-close-ref-test) "close! closes stream by reference"))
+  (assert-true test (unix-close-ref-test) "close! closes stream by reference")
+
+  (assert-true test
+    (unix-buffered-flush-resumes?)
+    "a flush that stops part-way resumes without re-sending bytes"))
