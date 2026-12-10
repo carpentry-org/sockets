@@ -214,6 +214,58 @@ line two
                     (TcpListener.close listener)
                     result)))))))
 
+; a Lehmer sequence, so a re-sent prefix never lines up with what it repeats
+(defn noise-bytes [n]
+  (let-do [x 1l
+           out (the (Array Byte) [])]
+    (for [_ 0 n]
+      (do
+        (set! x (Long.mod (Long.* x 48271l) 2147483647l))
+        (Array.push-back! &out (Byte.from-int (Long.to-int x)))))
+    out))
+
+(defn read-available [conn got]
+  (let-do [more true]
+    (while-do more
+      (match (TcpStream.read-append-nb conn got)
+        (Result.Success n) (set! more (> n 0))
+        (Result.Error _) (set! more false)))))
+
+(defn buffered-flush-resumes? []
+  (match (TcpListener.bind "127.0.0.1" 0)
+    (Result.Error _) false
+    (Result.Success listener)
+      (let [port (TcpListener.local-port &listener)]
+        (match (TcpStream.connect "127.0.0.1" port)
+          (Result.Error _) (do (TcpListener.close listener) false)
+          (Result.Success client)
+            (match (TcpListener.accept &listener)
+              (Result.Error _)
+                (do (TcpStream.close client) (TcpListener.close listener) false)
+              (Result.Success conn)
+                (let-do [sent (noise-bytes 1000000)
+                         got (the (Array Byte) [])
+                         done false
+                         rounds 0]
+                  (TcpStream.set-nonblocking &client)
+                  (TcpStream.set-nonblocking &conn)
+                  (TcpStream.set-send-buffer &client 16384)
+                  (let-do [br (TcpStream.buffered client)]
+                    (ignore (BufReader.write-bytes &br &sent))
+                    (while-do (and (< rounds 5000)
+                                   (< (Array.length &got) (Array.length &sent)))
+                      (let-do [before (Array.length &got)]
+                        (unless done
+                          (set! done (Result.success? &(BufReader.flush &br))))
+                        (read-available &conn &got)
+                        (when (= before (Array.length &got))
+                          (System.sleep-micros 1000))
+                        (set! rounds (Int.inc rounds))))
+                    (BufReader.delete br))
+                  (TcpStream.close conn)
+                  (TcpListener.close listener)
+                  (and done (= &got &sent))))))))
+
 (deftest test
   (assert-true test
     (match (TcpListener.bind "127.0.0.1" 0)
@@ -270,4 +322,8 @@ line two
 
   (assert-true test
     (connect-timeout-says-timed-out?)
-    "a connect-timeout that runs out reports a timeout"))
+    "a connect-timeout that runs out reports a timeout")
+
+  (assert-true test
+    (buffered-flush-resumes?)
+    "a flush that stops part-way resumes without re-sending bytes"))
