@@ -191,4 +191,14 @@ static ssize_t send_all(int fd, const char* data, size_t len) {
   return (ssize_t)sent;
 }
 
+/* One send, retried on EINTR. Returns the count sent or -1. */
+__attribute__((unused))
+static ssize_t send_once(int fd, const char* data, size_t len) {
+  ssize_t n;
+  do {
+    n = send(fd, data, len, 0);
+  } while (n < 0 && errno == EINTR);
+  return n;
+}
+
 #endif

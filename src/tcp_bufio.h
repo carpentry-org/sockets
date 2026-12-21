@@ -12,7 +12,7 @@ static int tcp_stream_read_adapter(void* inner, char* buf, int len) {
 }
 
 static int tcp_stream_write_adapter(void* inner, const char* buf, int len) {
-  return (int)send_all(((TcpStream*)inner)->fd, buf, len);
+  return (int)send_once(((TcpStream*)inner)->fd, buf, len);
 }
 
 static void tcp_stream_close_adapter(void* inner) {
