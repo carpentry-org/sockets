@@ -4,13 +4,17 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SOCK_BUF_SIZE 4096
@@ -179,26 +183,81 @@ static int buf_ensure(Array* buf, size_t min_cap) {
   return 0;
 }
 
+static long long sock_now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* poll on one fd until `end`, whatever signals arrive. */
+__attribute__((unused))
+static int sock_poll_until(int fd, short events, long long end) {
+  struct pollfd p = { .fd = fd, .events = events };
+  int n;
+  do {
+    long long left = end - sock_now_ms();
+    n = poll(&p, 1, left < 0 ? 0 : left > INT_MAX ? INT_MAX : (int)left);
+  } while (n < 0 && errno == EINTR);
+  return n;
+}
+
+/* Returns 1 when fd is ready, 0 if it has no limit, -1 with errno set. */
+static int sock_wait_rest(int fd, short events, int limit, long long start) {
+  struct timeval tv = { 0, 0 };
+  socklen_t len = sizeof(tv);
+  if (getsockopt(fd, SOL_SOCKET, limit, &tv, &len) != 0) return -1;
+  if (tv.tv_sec == 0 && tv.tv_usec == 0) return 0;
+  int n = sock_poll_until(fd, events,
+                          start + tv.tv_sec * 1000LL + tv.tv_usec / 1000);
+  if (n == 0) errno = EAGAIN;
+  return n > 0 ? 1 : -1;
+}
+
+/* Other systems restart a read after a signal, and its time limit with it. */
+#ifdef __linux__
+#define SOCK_READ_FLAGS 0
+#else
+#define SOCK_READ_FLAGS MSG_DONTWAIT
+#endif
+
+/* recvfrom, but a signal neither ends nor extends a read with a time limit. */
+__attribute__((unused))
+static ssize_t sock_read(int fd, void* buf, size_t len, struct sockaddr* from,
+                         socklen_t* from_len) {
+  long long start = sock_now_ms();
+  int flags = SOCK_READ_FLAGS;
+  for (;;) {
+    ssize_t n = recvfrom(fd, buf, len, flags, from, from_len);
+    int blocked = n < 0 && errno == EAGAIN && flags &&
+                  !(fcntl(fd, F_GETFL) & O_NONBLOCK);
+    if (n >= 0 || (errno != EINTR && !blocked)) return n;
+    int ready = sock_wait_rest(fd, POLLIN, SO_RCVTIMEO, start);
+    if (ready < 0 || (ready == 0 && !blocked)) return -1;
+    if (ready == 0) flags = 0;
+  }
+}
+
+/* One send, which goes on after a signal. Returns the count sent or -1. */
+__attribute__((unused))
+static ssize_t send_once(int fd, const char* data, size_t len) {
+  long long start = sock_now_ms();
+  for (;;) {
+    ssize_t n = send(fd, data, len, 0);
+    if (n >= 0 || errno != EINTR) return n;
+    if (sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) < 0) return -1;
+  }
+}
+
 /* Send all bytes, looping on partial writes. Returns total sent or -1. */
 __attribute__((unused))
 static ssize_t send_all(int fd, const char* data, size_t len) {
   size_t sent = 0;
   while (sent < len) {
-    ssize_t n = send(fd, data + sent, len - sent, 0);
+    ssize_t n = send_once(fd, data + sent, len - sent);
     if (n <= 0) return -1;
     sent += n;
   }
   return (ssize_t)sent;
-}
-
-/* One send, retried on EINTR. Returns the count sent or -1. */
-__attribute__((unused))
-static ssize_t send_once(int fd, const char* data, size_t len) {
-  ssize_t n;
-  do {
-    n = send(fd, data, len, 0);
-  } while (n < 0 && errno == EINTR);
-  return n;
 }
 
 #endif

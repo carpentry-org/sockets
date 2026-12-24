@@ -1,5 +1,6 @@
 (load "Test.carp")
 (load "../socket.carp")
+(load "signal_helpers.carp")
 (use Test)
 
 (relative-include "poll_test_helpers.h")
@@ -137,6 +138,21 @@
             (TcpListener.close listener)
             ok))))
 
+(defn signal-ends-wait? []
+  (match (Poll.create)
+    (Result.Error _) false
+    (Result.Success poll)
+      (do
+        (SignalTest.start)
+        (let-do [t0 (SignalTest.now)
+                 quiet (match (Poll.wait &poll 4000)
+                   (Result.Success events) (empty? &events)
+                   (Result.Error _) false)
+                 ms (- (SignalTest.now) t0)
+                 seen (SignalTest.stop)]
+          (Poll.close poll)
+          (and quiet (and (> seen 0) (< ms 3000)))))))
+
 (deftest test
   (assert-true test
     (match (Poll.create) (Result.Success p) (do (Poll.close p) true) _ false)
@@ -158,4 +174,8 @@
 
   (assert-true test
     (poll-modify-drops-write-test)
-    "Poll.modify to read interest drops write interest"))
+    "Poll.modify to read interest drops write interest")
+
+  (assert-true test
+    (signal-ends-wait?)
+    "Poll.wait returns no events as soon as a signal arrives"))

@@ -103,7 +103,8 @@ Use `poll-read`, `poll-write`, or `poll-read-write`.")
       (Result.Success ())))
 
   (doc wait "waits for events, blocking up to `timeout-ms` milliseconds.
-Pass -1 to block indefinitely. Returns `(Result (Array PollEvent) String)`.")
+Pass -1 to block indefinitely. Returns `(Result (Array PollEvent) String)`.
+A signal ends the wait early, without events.")
   (defn wait [poll timeout-ms]
     (let [events (wait- poll timeout-ms)]
       (if (wait-failed? &events)

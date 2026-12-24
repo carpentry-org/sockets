@@ -255,7 +255,7 @@ descriptor `file-fd` starting at `offset` directly to the socket, without
 user-space buffering. Updates `offset` with the new position.
 
 Returns `(Result Int String)` where `Int` is bytes transferred (0 means
-would-block on a non-blocking socket).")
+would-block on a non-blocking socket, or a signal).")
   (defn sendfile-chunk [stream file-fd offset count]
     (let [n (sendfile-chunk- stream file-fd offset count)]
       (if (= n -1) (Result.Error (System.error-text)) (Result.Success n))))

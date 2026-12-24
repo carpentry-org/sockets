@@ -8,7 +8,7 @@
 
 static int unix_stream_read_adapter(void* inner, char* buf, int len) {
   UnixStream* s = (UnixStream*)inner;
-  return (int)read(s->fd, buf, len);
+  return (int)sock_read(s->fd, buf, len, NULL, NULL);
 }
 
 static int unix_stream_write_adapter(void* inner, const char* buf, int len) {

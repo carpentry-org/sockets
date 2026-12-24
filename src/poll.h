@@ -117,6 +117,7 @@ Array Poll_wait_(Poll* p, int timeout_ms) {
   }
 
   int n = kevent(p->kq, NULL, 0, events, POLL_MAX_EVENTS, tsp);
+  if (n < 0 && errno == EINTR) n = 0;
 
   Array result;
   if (n < 0) {
@@ -233,6 +234,7 @@ int Poll_remove_(Poll* p, int fd) {
 Array Poll_wait_(Poll* p, int timeout_ms) {
   struct epoll_event events[POLL_MAX_EVENTS];
   int n = epoll_wait(p->epfd, events, POLL_MAX_EVENTS, timeout_ms);
+  if (n < 0 && errno == EINTR) n = 0;
 
   Array result;
   if (n < 0) {
@@ -341,13 +343,13 @@ Array Poll_wait_(Poll* p, int timeout_ms) {
   }
 
   int n = poll(p->fds, (nfds_t)p->count, timeout_ms);
-  if (n < 0) {
+  if (n < 0 && errno != EINTR) {
     result.len = 0; result.capacity = 0; result.data = NULL;
     return result;
   }
 
   int ready = 0;
-  for (int i = 0; i < p->count; i++) {
+  for (int i = 0; n > 0 && i < p->count; i++) {
     if (p->fds[i].revents != 0) ready++;
   }
 

@@ -1,5 +1,6 @@
 (load "Test.carp")
 (load "../socket.carp")
+(load "signal_helpers.carp")
 (use Test)
 
 (relative-include "addr_helpers.h")
@@ -51,6 +52,22 @@
         (UdpSocket.close sock)
         ok)))
 
+(defn recv-from-goes-on? []
+  (match (UdpSocket.bind "127.0.0.1" 0)
+    (Result.Error _) false
+    (Result.Success sock)
+      (do
+        (UdpSocket.set-timeout &sock 5)
+        (SignalTest.start)
+        (let-do [child (SignalTest.datagram-later (UdpSocket.local-port &sock)
+                                                  200)
+                 ok (match (UdpSocket.recv-from &sock)
+                   (Result.Success p)
+                     (= (Pair.a &p) &(String.to-bytes "late\n"))
+                   (Result.Error _) false)]
+          (UdpSocket.close sock)
+          (and (SignalTest.finish child) ok)))))
+
 (deftest test
   (assert-true test
     (match (UdpSocket.bind "127.0.0.1" 0)
@@ -84,4 +101,8 @@
     (if (= 0 (AddrTest.dgram-ipv6))
       (do (IO.println "  skipped: localhost has no IPv6 address") true)
       (udp-hostname-roundtrip? "::1"))
-    "send-to a dual-stack hostname reaches an IPv6-bound socket"))
+    "send-to a dual-stack hostname reaches an IPv6-bound socket")
+
+  (assert-true test
+    (recv-from-goes-on?)
+    "recv-from with a timeout goes on after a signal"))

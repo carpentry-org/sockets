@@ -41,8 +41,8 @@ int UdpSocket_recv_(UdpSocket* u, Array* buf, String* sender_out, int* port_out)
   if (buf_ensure(buf, (size_t)SOCK_BUF_SIZE) != 0) return -1;
   struct sockaddr_storage from;
   socklen_t from_len = sizeof(from);
-  ssize_t n = recvfrom(u->fd, buf->data, buf->capacity, 0,
-                       (struct sockaddr*)&from, &from_len);
+  ssize_t n = sock_read(u->fd, buf->data, buf->capacity,
+                        (struct sockaddr*)&from, &from_len);
   if (n < 0) return -1;
   buf->len = (int)n;
 

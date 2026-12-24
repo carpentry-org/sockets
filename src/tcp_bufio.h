@@ -8,7 +8,7 @@
 
 static int tcp_stream_read_adapter(void* inner, char* buf, int len) {
   TcpStream* s = (TcpStream*)inner;
-  return (int)read(s->fd, buf, len);
+  return (int)sock_read(s->fd, buf, len, NULL, NULL);
 }
 
 static int tcp_stream_write_adapter(void* inner, const char* buf, int len) {
