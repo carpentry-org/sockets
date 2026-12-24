@@ -117,7 +117,8 @@ in a collection. Sets the fd to -1 to prevent double-close.")
   (doc shutdown-write "shuts down the write side of the stream.")
   (register shutdown-write (Fn [&UnixStream] ()))
 
-  (doc set-timeout "sets read and write timeouts in seconds.")
+  (doc set-timeout "sets read and write timeouts in seconds.
+A signal does not end a read or send early; to react to one, use `Poll.wait`.")
   (register set-timeout (Fn [&UnixStream Int] ()))
 
   (doc set-nonblocking "puts the socket into non-blocking mode. After this

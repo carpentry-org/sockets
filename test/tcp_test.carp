@@ -287,7 +287,7 @@ line two
 
 (defn expect-late [peer conn]
   (do
-    (TcpStream.set-timeout conn 5)
+    (TcpStream.set-read-timeout conn 5)
     (SignalTest.start)
     (SignalTest.write-later (TcpStream.poll-fd peer) 200)))
 
@@ -329,7 +329,7 @@ line two
     (TcpStream.set-send-buffer &conn 16384)
     (TcpStream.set-timeout &conn 5)
     (SignalTest.start)
-    (let-do [child (SignalTest.read-later (TcpStream.poll-fd peer) 300 &data)
+    (let-do [child (SignalTest.read-later (TcpStream.poll-fd peer) 300 1 &data)
              ok (Result.success? &(TcpStream.send-bytes &conn &data))]
       (TcpStream.shutdown-write &conn)
       (TcpStream.close conn)

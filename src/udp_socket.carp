@@ -69,7 +69,8 @@ the sender's address in `ip:port` format.")
   (register close (Fn [UdpSocket] ()))
   (doc close "closes the UDP socket.")
 
-  (doc set-timeout "sets read and write timeouts in seconds.")
+  (doc set-timeout "sets read and write timeouts in seconds.
+A signal does not end a `recv-from` early; to react to one, use `Poll.wait`.")
   (register set-timeout (Fn [&UdpSocket Int] ()))
 
   (doc local-port "returns the port the socket is bound to. Useful

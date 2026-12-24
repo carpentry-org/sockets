@@ -244,7 +244,10 @@ static ssize_t send_once(int fd, const char* data, size_t len) {
   for (;;) {
     ssize_t n = send(fd, data, len, 0);
     if (n >= 0 || errno != EINTR) return n;
-    if (sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) < 0) return -1;
+    if (sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) < 0) {
+      /* poll asks for more room than send does, so try once more */
+      return errno == EAGAIN ? send(fd, data, len, MSG_DONTWAIT) : -1;
+    }
   }
 }
 

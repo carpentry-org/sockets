@@ -241,6 +241,34 @@
     (BufReader.delete br)
     ok))
 
+; The reader makes room within the second, but not as much as poll waits for.
+(defn send-to-slow-reader-goes-on? []
+  (let [path @"/tmp/carp_test_unix_slow.sock"]
+    (match (UnixListener.bind &path)
+      (Result.Error _) false
+      (Result.Success listener)
+        (match (UnixStream.connect &path)
+          (Result.Error _) (do (UnixListener.close listener) false)
+          (Result.Success conn)
+            (match (UnixListener.accept &listener)
+              (Result.Error _)
+                (do (UnixStream.close conn) (UnixListener.close listener) false)
+              (Result.Success peer)
+                (let-do [data (noise-bytes 300000)]
+                  (UnixStream.set-timeout &conn 1)
+                  (SignalTest.start)
+                  (let-do [child (SignalTest.read-later (UnixStream.poll-fd &peer)
+                                                        50
+                                                        30
+                                                        &data)
+                           ok (Result.success? &(UnixStream.send-bytes &conn
+                                                                       &data))]
+                    (UnixStream.shutdown-write &conn)
+                    (UnixStream.close conn)
+                    (UnixStream.close peer)
+                    (UnixListener.close listener)
+                    (and (SignalTest.finish child) ok))))))))
+
 (deftest test
   (assert-true test
     (match (UnixListener.bind "/tmp/carp_test_unix2.sock")
@@ -284,4 +312,8 @@
 
   (assert-true test
     (reads-late? read-line-goes-on?)
-    "BufReader.read-line with a timeout goes on after a signal"))
+    "BufReader.read-line with a timeout goes on after a signal")
+
+  (assert-true test
+    (send-to-slow-reader-goes-on?)
+    "send-bytes with a timeout goes on when the peer reads slowly"))

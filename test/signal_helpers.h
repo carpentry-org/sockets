@@ -79,12 +79,13 @@ int SignalTest_datagram_MINUS_later_(int port, int ms) {
 }
 
 /* The child fails unless it reads exactly the expected bytes. */
-int SignalTest_read_MINUS_later_(int fd, int ms, Array* expected) {
-  int pid = signal_test_fork(ms);
+int SignalTest_read_MINUS_later_(int fd, int ms, int pauses, Array* expected) {
+  int pid = signal_test_fork(0);
   if (pid == 0) {
     char buf[4096];
     size_t got = 0, all = (size_t)expected->len;
     while (got < all) {
+      if (pauses-- > 0) usleep(ms * 1000);
       ssize_t n = read(fd, buf, sizeof(buf));
       if (n <= 0 || got + (size_t)n > all ||
           memcmp(buf, (char*)expected->data + got, (size_t)n) != 0)

@@ -63,7 +63,9 @@
                                                   200)
                  ok (match (UdpSocket.recv-from &sock)
                    (Result.Success p)
-                     (= (Pair.a &p) &(String.to-bytes "late\n"))
+                     (and
+                       (= (Pair.a &p) &(String.to-bytes "late\n"))
+                       (String.starts-with? (Pair.b &p) "127.0.0.1:"))
                    (Result.Error _) false)]
           (UdpSocket.close sock)
           (and (SignalTest.finish child) ok)))))
