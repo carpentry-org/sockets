@@ -2,6 +2,7 @@
 
 (defmodule SignalTest
   (register start (Fn [] ()) "SignalTest_start_")
+  (register once (Fn [] ()) "SignalTest_once_")
   (register stop (Fn [] Int) "SignalTest_stop_")
   (register now (Fn [] Int) "SignalTest_now_")
   (register write-later (Fn [Int Int] Int) "SignalTest_write_MINUS_later_")

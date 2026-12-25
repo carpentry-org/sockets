@@ -241,14 +241,14 @@ static ssize_t sock_read(int fd, void* buf, size_t len, struct sockaddr* from,
 __attribute__((unused))
 static ssize_t send_once(int fd, const char* data, size_t len) {
   long long start = sock_now_ms();
-  for (;;) {
-    ssize_t n = send(fd, data, len, 0);
-    if (n >= 0 || errno != EINTR) return n;
-    if (sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) < 0) {
-      /* poll asks for more room than send does, so try once more */
-      return errno == EAGAIN ? send(fd, data, len, MSG_DONTWAIT) : -1;
-    }
-  }
+  ssize_t n;
+  do {
+    n = send(fd, data, len, 0);
+  } while (n < 0 && errno == EINTR &&
+           sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) >= 0);
+  if (n >= 0 || errno != EAGAIN) return n;
+  /* poll and a blocked send wait for more room than a new send needs */
+  return send(fd, data, len, MSG_DONTWAIT);
 }
 
 /* Send all bytes, looping on partial writes. Returns total sent or -1. */

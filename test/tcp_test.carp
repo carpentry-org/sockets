@@ -335,6 +335,22 @@ line two
       (TcpStream.close conn)
       (and (SignalTest.finish child) ok))))
 
+; The first part fills the reader's side, so later only its reads make room.
+(defn cut-send-goes-on? [peer conn]
+  (let-do [data (noise-bytes 1000000)
+           tail (Array.suffix &data 200000)]
+    (TcpStream.set-recv-buffer peer 131072)
+    (TcpStream.set-send-buffer &conn 212992)
+    (TcpStream.set-timeout &conn 1)
+    (ignore (TcpStream.send-bytes &conn &(Array.prefix &data 200000)))
+    (System.sleep-micros 300000)
+    (SignalTest.once)
+    (let-do [child (SignalTest.read-later (TcpStream.poll-fd peer) 35 32 &data)
+             ok (Result.success? &(TcpStream.send-bytes &conn &tail))]
+      (TcpStream.shutdown-write &conn)
+      (TcpStream.close conn)
+      (and (SignalTest.finish child) ok))))
+
 ; How a call with a limit of one second ended, which began at `t0`.
 (defn ending [err t0]
   (let [ms (- (SignalTest.now) t0)]
@@ -472,6 +488,10 @@ line two
   (assert-true test
     (with-pair send-goes-on? false)
     "send-bytes with a timeout sends every byte despite signals")
+
+  (assert-true test
+    (with-pair cut-send-goes-on? false)
+    "send-bytes with a timeout goes on after a signal cuts it short")
 
   (assert-equal test
     &(on-time ErrnoTest.again)

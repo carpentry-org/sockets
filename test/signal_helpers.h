@@ -33,6 +33,12 @@ void SignalTest_start_() {
   signal_test_set_timer(50);
 }
 
+/* One signal, after 50 ms. */
+void SignalTest_once_() {
+  SignalTest_start_();
+  ualarm(50000, 0);
+}
+
 /* Returns how many signals arrived since the start. */
 int SignalTest_stop_() {
   signal_test_set_timer(0);
