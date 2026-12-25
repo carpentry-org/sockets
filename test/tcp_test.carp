@@ -1,5 +1,6 @@
 (load "Test.carp")
 (load "../socket.carp")
+(load "signal_helpers.carp")
 (use Test)
 
 (relative-include "addr_helpers.h")
@@ -16,6 +17,7 @@
   (register release (Fn [] ()) "FdTest_release_"))
 
 (defmodule ErrnoTest
+  (register again Int "EAGAIN")
   (register timed-out Int "ETIMEDOUT")
   (register in-progress Int "EINPROGRESS"))
 
@@ -266,6 +268,145 @@ line two
                   (TcpListener.close listener)
                   (and done (= &got &sent))))))))
 
+; `f` owns the second end of the connection it gets.
+(defn with-pair [f failed]
+  (match (TcpListener.bind "127.0.0.1" 0)
+    (Result.Error _) failed
+    (Result.Success listener)
+      (match (TcpStream.connect "127.0.0.1" (TcpListener.local-port &listener))
+        (Result.Error _) (do (TcpListener.close listener) failed)
+        (Result.Success peer)
+          (match (TcpListener.accept &listener)
+            (Result.Error _)
+              (do (TcpStream.close peer) (TcpListener.close listener) failed)
+            (Result.Success conn)
+              (let-do [res (f &peer conn)]
+                (TcpStream.close peer)
+                (TcpListener.close listener)
+                res)))))
+
+(defn expect-late [peer conn]
+  (do
+    (TcpStream.set-read-timeout conn 5)
+    (SignalTest.start)
+    (SignalTest.write-later (TcpStream.poll-fd peer) 200)))
+
+(defn read-goes-on? [peer conn]
+  (let-do [child (expect-late peer &conn)
+           ok (match (TcpStream.read &conn)
+             (Result.Success s) (= &s "late\n")
+             (Result.Error _) false)]
+    (TcpStream.close conn)
+    (and (SignalTest.finish child) ok)))
+
+(defn read-bytes-goes-on? [peer conn]
+  (let-do [child (expect-late peer &conn)
+           ok (match (TcpStream.read-bytes &conn)
+             (Result.Success b) (= &b &(String.to-bytes "late\n"))
+             (Result.Error _) false)]
+    (TcpStream.close conn)
+    (and (SignalTest.finish child) ok)))
+
+(defn read-append-goes-on? [peer conn]
+  (let-do [child (expect-late peer &conn)
+           buf (String.to-bytes "too ")
+           ok (Result.success? &(TcpStream.read-append &conn &buf))]
+    (TcpStream.close conn)
+    (and (SignalTest.finish child)
+         (and ok (= &buf &(String.to-bytes "too late\n"))))))
+
+(defn read-line-goes-on? [peer conn]
+  (let-do [child (expect-late peer &conn)
+           br (TcpStream.buffered conn)
+           ok (match (BufReader.read-line &br)
+             (Result.Success s) (= &s "late\n")
+             (Result.Error _) false)]
+    (BufReader.delete br)
+    (and (SignalTest.finish child) ok)))
+
+(defn send-goes-on? [peer conn]
+  (let-do [data (noise-bytes 1000000)]
+    (TcpStream.set-send-buffer &conn 16384)
+    (TcpStream.set-timeout &conn 5)
+    (SignalTest.start)
+    (let-do [child (SignalTest.read-later (TcpStream.poll-fd peer) 300 1 &data)
+             ok (Result.success? &(TcpStream.send-bytes &conn &data))]
+      (TcpStream.shutdown-write &conn)
+      (TcpStream.close conn)
+      (and (SignalTest.finish child) ok))))
+
+; The first part fills the reader's side, so later only its reads make room.
+(defn cut-send-goes-on? [peer conn]
+  (let-do [data (noise-bytes 1000000)
+           tail (Array.suffix &data 200000)]
+    (TcpStream.set-recv-buffer peer 131072)
+    (TcpStream.set-send-buffer &conn 212992)
+    (TcpStream.set-timeout &conn 1)
+    (ignore (TcpStream.send-bytes &conn &(Array.prefix &data 200000)))
+    (System.sleep-micros 300000)
+    (SignalTest.once)
+    (let-do [child (SignalTest.read-later (TcpStream.poll-fd peer) 35 32 &data)
+             ok (Result.success? &(TcpStream.send-bytes &conn &tail))]
+      (TcpStream.shutdown-write &conn)
+      (TcpStream.close conn)
+      (and (SignalTest.finish child) ok))))
+
+; How a call with a limit of one second ended, which began at `t0`.
+(defn ending [err t0]
+  (let [ms (- (SignalTest.now) t0)]
+    (cond
+      (= 0 (SignalTest.stop)) @"no signal arrived"
+      (< ms 900) (fmt "%s, early" err)
+      (> ms 3000) (fmt "%s, late" err)
+      (fmt "%s, on time" err))))
+
+(defn on-time [code] (fmt "%s, on time" &(System.strerror code)))
+
+(defn silent-read-ending [_ conn]
+  (do
+    (TcpStream.set-timeout &conn 1)
+    (SignalTest.start)
+    (let-do [t0 (SignalTest.now)
+             res (match (TcpStream.read &conn)
+               (Result.Success _) @"success"
+               (Result.Error e) (ending &e t0))]
+      (TcpStream.close conn)
+      res)))
+
+(defn stuck-send-ending [_ conn]
+  (let-do [data (Array.replicate 1000000 &1b)]
+    (TcpStream.set-send-buffer &conn 16384)
+    (TcpStream.set-timeout &conn 1)
+    (SignalTest.start)
+    (let-do [t0 (SignalTest.now)
+             res (match (TcpStream.send-bytes &conn &data)
+               (Result.Success _) @"success"
+               (Result.Error e) (ending &e t0))]
+      (TcpStream.close conn)
+      res)))
+
+(defn connect-timeout-ending []
+  (match (TcpListener.bind "127.0.0.1" 0)
+    (Result.Error e) e
+    (Result.Success listener)
+      (let-do [port (TcpListener.local-port &listener)
+               streams []
+               res @""]
+        (while-do (and (empty? &res) (< (Array.length &streams) 256))
+          (SignalTest.start)
+          (let [t0 (SignalTest.now)]
+            (match (TcpStream.connect-timeout "127.0.0.1" port 1)
+              (Result.Success s) (Array.push-back! &streams s)
+              (Result.Error e) (set! res (ending &e t0)))))
+        (ignore (SignalTest.stop))
+        (foreach [s &streams] (TcpStream.close! s))
+        (TcpListener.close listener)
+        (when-do (empty? &res)
+          (IO.println
+            "  skipped: no connect timed out against a full accept queue")
+          (set! res (on-time ErrnoTest.timed-out)))
+        res)))
+
 (deftest test
   (assert-true test
     (match (TcpListener.bind "127.0.0.1" 0)
@@ -326,4 +467,51 @@ line two
 
   (assert-true test
     (buffered-flush-resumes?)
-    "a flush that stops part-way resumes without re-sending bytes"))
+    "a flush that stops part-way resumes without re-sending bytes")
+
+  (assert-true test
+    (with-pair read-goes-on? false)
+    "read with a timeout goes on after a signal")
+
+  (assert-true test
+    (with-pair read-bytes-goes-on? false)
+    "read-bytes with a timeout goes on after a signal")
+
+  (assert-true test
+    (with-pair read-append-goes-on? false)
+    "read-append with a timeout goes on after a signal")
+
+  (assert-true test
+    (with-pair read-line-goes-on? false)
+    "BufReader.read-line with a timeout goes on after a signal")
+
+  (assert-true test
+    (with-pair send-goes-on? false)
+    "send-bytes with a timeout sends every byte despite signals")
+
+  (assert-true test
+    (if (SignalTest.send-restarts?)
+      (do
+        (IO.println "  skipped: only Linux lets a blocked send miss new room")
+        true)
+      (with-pair cut-send-goes-on? false))
+    "send-bytes with a timeout goes on after a signal cuts it short")
+
+  (assert-equal test
+    &(on-time ErrnoTest.again)
+    &(with-pair silent-read-ending @"no connection")
+    "signals do not extend the timeout of a read")
+
+  (assert-equal test
+    &(on-time ErrnoTest.again)
+    &(if (SignalTest.send-restarts?)
+      (do
+        (IO.println "  skipped: a signal starts the timeout of a send again")
+        (on-time ErrnoTest.again))
+      (with-pair stuck-send-ending @"no connection"))
+    "signals do not extend the timeout of a send")
+
+  (assert-equal test
+    &(on-time ErrnoTest.timed-out)
+    &(connect-timeout-ending)
+    "signals neither end nor extend a connect-timeout"))

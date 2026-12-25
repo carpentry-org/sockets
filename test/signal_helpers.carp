@@ -1,0 +1,14 @@
+(relative-include "signal_helpers.h")
+
+(defmodule SignalTest
+  (register start (Fn [] ()) "SignalTest_start_")
+  (register once (Fn [] ()) "SignalTest_once_")
+  (register stop (Fn [] Int) "SignalTest_stop_")
+  (register now (Fn [] Int) "SignalTest_now_")
+  (register write-later (Fn [Int Int] Int) "SignalTest_write_MINUS_later_")
+  (register datagram-later (Fn [Int Int] Int) "SignalTest_datagram_MINUS_later_")
+  (register read-later
+    (Fn [Int Int Int &(Array Byte)] Int)
+    "SignalTest_read_MINUS_later_")
+  (register finish (Fn [Int] Bool) "SignalTest_finish_")
+  (register send-restarts? (Fn [] Bool) "SignalTest_send_MINUS_restarts_"))

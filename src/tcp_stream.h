@@ -1,9 +1,6 @@
 #ifndef CARP_TCP_STREAM_H
 #define CARP_TCP_STREAM_H
 
-#include <limits.h>
-#include <poll.h>
-
 #include "common.h"
 
 typedef struct {
@@ -72,7 +69,7 @@ int TcpStream_send_MINUS_len_(TcpStream* s, String* msg, int len) {
 
 String TcpStream_read_(TcpStream* s, int *status) {
   String buf = CARP_MALLOC(SOCK_BUF_SIZE + 1);
-  ssize_t r = read(s->fd, buf, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, buf, SOCK_BUF_SIZE, NULL, NULL);
   if (r > 0) {
     buf[r] = '\0';
     *status = (int)r;
@@ -87,7 +84,7 @@ Array TcpStream_read_MINUS_bytes_(TcpStream* s, int *status) {
   Array buf;
   buf.capacity = SOCK_BUF_SIZE;
   buf.data = CARP_MALLOC(SOCK_BUF_SIZE);
-  ssize_t r = read(s->fd, buf.data, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, buf.data, SOCK_BUF_SIZE, NULL, NULL);
   if (r > 0) {
     buf.len = (int)r;
     *status = (int)r;
@@ -100,7 +97,8 @@ Array TcpStream_read_MINUS_bytes_(TcpStream* s, int *status) {
 
 int TcpStream_read_MINUS_append_(TcpStream* s, Array* buf) {
   if (buf_grow_for_read(buf) != 0) return -1;
-  ssize_t r = read(s->fd, (char*)buf->data + buf->len, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, (char*)buf->data + buf->len, SOCK_BUF_SIZE,
+                        NULL, NULL);
   if (r > 0) buf->len += (int)r;
   return (int)r;
 }
@@ -163,7 +161,7 @@ String TcpStream_prn_(TcpStream s) {
  *
  * Returns:
  *   > 0   bytes transferred
- *     0   would block (EAGAIN), retry on next writable event
+ *     0   would block or was interrupted, retry on next writable event
  *   -1    error
  */
 #include <sys/stat.h>
@@ -173,7 +171,7 @@ String TcpStream_prn_(TcpStream s) {
 int TcpStream_sendfile_MINUS_chunk_(TcpStream* s, int file_fd, Long* offset, Long count) {
   off_t len = (off_t)count;
   int ret = sendfile(file_fd, s->fd, (off_t)*offset, &len, NULL, 0);
-  if (ret == 0 || (ret == -1 && errno == EAGAIN)) {
+  if (ret == 0 || errno == EAGAIN || errno == EINTR) {
     *offset += (Long)len;
     return (int)len;
   }
@@ -185,7 +183,7 @@ int TcpStream_sendfile_MINUS_chunk_(TcpStream* s, int file_fd, Long* offset, Lon
   off_t off = (off_t)*offset;
   ssize_t n = sendfile(s->fd, file_fd, &off, (size_t)count);
   if (n >= 0) { *offset = (Long)off; return (int)n; }
-  if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+  if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
   return -1;
 }
 #else
@@ -197,7 +195,7 @@ int TcpStream_sendfile_MINUS_chunk_(TcpStream* s, int file_fd, Long* offset, Lon
   if (r <= 0) return r == 0 ? 0 : -1;
   ssize_t n = send(s->fd, buf, (size_t)r, 0);
   if (n >= 0) { *offset += (Long)n; return (int)n; }
-  if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+  if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) return 0;
   return -1;
 }
 #endif
@@ -307,8 +305,7 @@ TcpStream TcpStream_connect_MINUS_timeout_(String* host, int port, int timeout_s
 
     /* Wait with timeout */
     if (timeout_sec < 0) { close(fd); errno = EINVAL; continue; }
-    struct pollfd pfd = { .fd = fd, .events = POLLOUT };
-    ret = poll(&pfd, 1, timeout_sec > INT_MAX / 1000 ? INT_MAX : timeout_sec * 1000);
+    ret = sock_poll_until(fd, POLLOUT, sock_now_ms() + timeout_sec * 1000LL);
     if (ret <= 0) { close(fd); if (ret == 0) errno = ETIMEDOUT; continue; } /* timeout or error */
 
     /* Check for connection error */

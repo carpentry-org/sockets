@@ -41,7 +41,7 @@ int UnixStream_send_MINUS_bytes_(UnixStream* s, Array* data) {
 
 String UnixStream_read_(UnixStream* s, int *status) {
   String buf = CARP_MALLOC(SOCK_BUF_SIZE + 1);
-  ssize_t r = read(s->fd, buf, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, buf, SOCK_BUF_SIZE, NULL, NULL);
   if (r > 0) {
     buf[r] = '\0';
     *status = (int)r;
@@ -56,7 +56,7 @@ Array UnixStream_read_MINUS_bytes_(UnixStream* s, int *status) {
   Array buf;
   buf.capacity = SOCK_BUF_SIZE;
   buf.data = CARP_MALLOC(SOCK_BUF_SIZE);
-  ssize_t r = read(s->fd, buf.data, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, buf.data, SOCK_BUF_SIZE, NULL, NULL);
   if (r > 0) {
     buf.len = (int)r;
     *status = (int)r;
@@ -69,7 +69,8 @@ Array UnixStream_read_MINUS_bytes_(UnixStream* s, int *status) {
 
 int UnixStream_read_MINUS_append_(UnixStream* s, Array* buf) {
   if (buf_grow_for_read(buf) != 0) return -1;
-  ssize_t r = read(s->fd, (char*)buf->data + buf->len, SOCK_BUF_SIZE);
+  ssize_t r = sock_read(s->fd, (char*)buf->data + buf->len, SOCK_BUF_SIZE,
+                        NULL, NULL);
   if (r > 0) buf->len += (int)r;
   return (int)r;
 }

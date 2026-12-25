@@ -181,7 +181,8 @@ in a collection. Sets the fd to -1 to prevent double-close.")
   (doc set-nodelay "disables Nagle's algorithm for lower latency.")
   (register set-nodelay (Fn [&TcpStream] ()))
 
-  (doc set-timeout "sets read and write timeouts in seconds.")
+  (doc set-timeout "sets read and write timeouts in seconds.
+A signal does not end a read or send early; to react to one, use `Poll.wait`.")
   (register set-timeout (Fn [&TcpStream Int] ()))
 
   (doc set-read-timeout "sets the read timeout in seconds.")
@@ -255,7 +256,7 @@ descriptor `file-fd` starting at `offset` directly to the socket, without
 user-space buffering. Updates `offset` with the new position.
 
 Returns `(Result Int String)` where `Int` is bytes transferred (0 means
-would-block on a non-blocking socket).")
+would-block on a non-blocking socket, or a signal).")
   (defn sendfile-chunk [stream file-fd offset count]
     (let [n (sendfile-chunk- stream file-fd offset count)]
       (if (= n -1) (Result.Error (System.error-text)) (Result.Success n))))

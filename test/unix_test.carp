@@ -1,5 +1,6 @@
 (load "Test.carp")
 (load "../socket.carp")
+(load "signal_helpers.carp")
 (use Test)
 
 (defn unix-roundtrip []
@@ -189,6 +190,85 @@
                   (UnixListener.close listener)
                   (and done (= &got &sent))))))))
 
+; `f` owns the stream it gets, to which a child writes after 200 ms.
+(defn reads-late? [f]
+  (let [path @"/tmp/carp_test_unix_signals.sock"]
+    (match (UnixListener.bind &path)
+      (Result.Error _) false
+      (Result.Success listener)
+        (match (UnixStream.connect &path)
+          (Result.Error _) (do (UnixListener.close listener) false)
+          (Result.Success peer)
+            (match (UnixListener.accept &listener)
+              (Result.Error _)
+                (do (UnixStream.close peer) (UnixListener.close listener) false)
+              (Result.Success conn)
+                (do
+                  (UnixStream.set-timeout &conn 5)
+                  (SignalTest.start)
+                  (let-do [child (SignalTest.write-later (UnixStream.poll-fd &peer)
+                                                         200)
+                           ok (f conn)]
+                    (UnixStream.close peer)
+                    (UnixListener.close listener)
+                    (and (SignalTest.finish child) ok))))))))
+
+(defn read-goes-on? [conn]
+  (let-do [ok (match (UnixStream.read &conn)
+             (Result.Success s) (= &s "late\n")
+             (Result.Error _) false)]
+    (UnixStream.close conn)
+    ok))
+
+(defn read-bytes-goes-on? [conn]
+  (let-do [ok (match (UnixStream.read-bytes &conn)
+             (Result.Success b) (= &b &(String.to-bytes "late\n"))
+             (Result.Error _) false)]
+    (UnixStream.close conn)
+    ok))
+
+(defn read-append-goes-on? [conn]
+  (let-do [buf (String.to-bytes "too ")
+           ok (Result.success? &(UnixStream.read-append &conn &buf))]
+    (UnixStream.close conn)
+    (and ok (= &buf &(String.to-bytes "too late\n")))))
+
+(defn read-line-goes-on? [conn]
+  (let-do [br (UnixStream.buffered conn)
+           ok (match (BufReader.read-line &br)
+             (Result.Success s) (= &s "late\n")
+             (Result.Error _) false)]
+    (BufReader.delete br)
+    ok))
+
+; The reader makes room within the second, but not as much as poll waits for.
+(defn send-to-slow-reader-goes-on? []
+  (let [path @"/tmp/carp_test_unix_slow.sock"]
+    (match (UnixListener.bind &path)
+      (Result.Error _) false
+      (Result.Success listener)
+        (match (UnixStream.connect &path)
+          (Result.Error _) (do (UnixListener.close listener) false)
+          (Result.Success conn)
+            (match (UnixListener.accept &listener)
+              (Result.Error _)
+                (do (UnixStream.close conn) (UnixListener.close listener) false)
+              (Result.Success peer)
+                (let-do [data (noise-bytes 300000)]
+                  (UnixStream.set-timeout &conn 1)
+                  (SignalTest.start)
+                  (let-do [child (SignalTest.read-later (UnixStream.poll-fd &peer)
+                                                        50
+                                                        30
+                                                        &data)
+                           ok (Result.success? &(UnixStream.send-bytes &conn
+                                                                       &data))]
+                    (UnixStream.shutdown-write &conn)
+                    (UnixStream.close conn)
+                    (UnixStream.close peer)
+                    (UnixListener.close listener)
+                    (and (SignalTest.finish child) ok))))))))
+
 (deftest test
   (assert-true test
     (match (UnixListener.bind "/tmp/carp_test_unix2.sock")
@@ -216,4 +296,24 @@
 
   (assert-true test
     (unix-buffered-flush-resumes?)
-    "a flush that stops part-way resumes without re-sending bytes"))
+    "a flush that stops part-way resumes without re-sending bytes")
+
+  (assert-true test
+    (reads-late? read-goes-on?)
+    "read with a timeout goes on after a signal")
+
+  (assert-true test
+    (reads-late? read-bytes-goes-on?)
+    "read-bytes with a timeout goes on after a signal")
+
+  (assert-true test
+    (reads-late? read-append-goes-on?)
+    "read-append with a timeout goes on after a signal")
+
+  (assert-true test
+    (reads-late? read-line-goes-on?)
+    "BufReader.read-line with a timeout goes on after a signal")
+
+  (assert-true test
+    (send-to-slow-reader-goes-on?)
+    "send-bytes with a timeout goes on when the peer reads slowly"))
