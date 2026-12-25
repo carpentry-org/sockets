@@ -490,7 +490,11 @@ line two
     "send-bytes with a timeout sends every byte despite signals")
 
   (assert-true test
-    (with-pair cut-send-goes-on? false)
+    (if (SignalTest.send-restarts?)
+      (do
+        (IO.println "  skipped: only Linux lets a blocked send miss new room")
+        true)
+      (with-pair cut-send-goes-on? false))
     "send-bytes with a timeout goes on after a signal cuts it short")
 
   (assert-equal test

@@ -246,9 +246,11 @@ static ssize_t send_once(int fd, const char* data, size_t len) {
     n = send(fd, data, len, 0);
   } while (n < 0 && errno == EINTR &&
            sock_wait_rest(fd, POLLOUT, SO_SNDTIMEO, start) >= 0);
-  if (n >= 0 || errno != EAGAIN) return n;
-  /* poll and a blocked send wait for more room than a new send needs */
-  return send(fd, data, len, MSG_DONTWAIT);
+#ifdef __linux__
+  /* On Linux poll and a blocked send wait for more room than a new send */
+  if (n < 0 && errno == EAGAIN) n = send(fd, data, len, MSG_DONTWAIT);
+#endif
+  return n;
 }
 
 /* Send all bytes, looping on partial writes. Returns total sent or -1. */
